@@ -52,7 +52,10 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]" kaggle
+          # Kaggle 2.2.5 imports six, which python-dateutil 4 no longer installs.
+          python -m pip install -e ".[dev]" "kaggle==2.2.5" "six==1.17.0"
+      - name: Verify Kaggle CLI startup
+        run: kaggle --version
       - name: Resolve season range
         shell: bash
         run: echo "END_YEAR=${END_YEAR:-$(date -u +%Y)}" >> "$GITHUB_ENV"
@@ -90,7 +93,21 @@ jobs:
         env:
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           KAGGLE_DATASET_SLUG: ${{ vars.KAGGLE_DATASET_SLUG || 'akashrane2609/formula-1-pit-stop-dataset' }}
-        run: kaggle datasets metadata "$KAGGLE_DATASET_SLUG" --path release/current-metadata
+        run: |
+          kaggle datasets metadata "$KAGGLE_DATASET_SLUG" --path release/current-metadata
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+
+          path = Path("release/current-metadata/dataset-metadata.json")
+          try:
+              metadata = json.loads(path.read_text(encoding="utf-8"))
+          except (OSError, ValueError) as exc:
+              raise SystemExit(f"Kaggle metadata was not retrieved as valid JSON: {exc}") from exc
+          if not isinstance(metadata, dict) or not metadata:
+              raise SystemExit("Kaggle metadata is not a nonempty JSON object")
+          print("Kaggle metadata retrieved and validated.")
+          PYTHON
       - name: Prepare release directory
         if: ${{ steps.build.outcome == 'success' && steps.validation.outcome == 'success' }}
         run: >-
